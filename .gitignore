@@ -1,0 +1,5 @@
+# Virtual environments
+beeware-venv/
+.venv/
+venv/
+__pycache__/
