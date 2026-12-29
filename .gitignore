@@ -3,3 +3,6 @@ beeware-venv/
 .venv/
 venv/
 __pycache__/
+
+# PyCharm
+.idea/
