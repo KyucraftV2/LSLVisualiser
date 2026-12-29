@@ -149,6 +149,8 @@ requires = [
 requires = [
     "toga-android~=0.6.0",
     "matplotlib==3.8.4",
+    # Matplotlib 3.8.4 for Android is compiled for NumPy 1
+    "numpy<2",
     # The native LSL library, see android/build_liblsl.py
     "chaquopy-liblsl==1.17.7",
 ]
