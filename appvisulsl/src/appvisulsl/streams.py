@@ -1,9 +1,12 @@
 """
 Reception of the data sent by the LSL streams
 """
+import asyncio
 from collections import deque
 
 from pylsl import StreamInlet
+
+RECORD_PERIOD = 0.05  # seconds between two readings of a stream
 
 
 class StreamRecorder:
@@ -11,17 +14,30 @@ class StreamRecorder:
     Keep the latest values of the first channel of an LSL stream
     """
 
-    def __init__(self, streamInfo, window: float = 6.0):
+    def __init__(self, stream_info, window: float = 6.0):
         """
-        :param streamInfo: LSL stream found by resolve_streams
+        :param stream_info: LSL stream found by resolve_streams
         :param window: duration in seconds of the data to keep
         """
-        self.streamInfo = streamInfo
-        self.name = streamInfo.name()
+        self.stream_info = stream_info
+        self.name = stream_info.name()
         self.window = window
-        self.tabTimestamp = deque()
-        self.tabVal = deque()
-        self.inlet = None
+        self.timestamps = deque()
+        self.values = deque()
+        self._inlet = None
+
+    async def record(self):
+        """
+        Record the stream until the task is cancelled
+        :raise pylsl.util.TimeoutError, pylsl.util.LostError: the stream is no longer available
+        """
+        try:
+            await asyncio.to_thread(self.connect)
+            while True:
+                self.pull()
+                await asyncio.sleep(RECORD_PERIOD)
+        finally:
+            self.close()
 
     def connect(self, timeout: float = 5.0):
         """
@@ -29,46 +45,44 @@ class StreamRecorder:
         interface thread
         :param timeout: maximum waiting time in seconds
         """
-        inlet = StreamInlet(self.streamInfo)
+        inlet = StreamInlet(self.stream_info)
         # Without this call, the first pull_chunk would wait forever if the stream no longer exists
         inlet.open_stream(timeout)
-        self.inlet = inlet
+        self._inlet = inlet
 
     def pull(self) -> int:
         """
         Get the samples received since the last call, without waiting. The stream must be connected
-        :return : the number of samples received
+        :return: the number of samples received
         """
-        nbSamples = 0
+        count = 0
         while True:
-            samples, timestamps = self.inlet.pull_chunk(timeout=0.0)
+            samples, timestamps = self._inlet.pull_chunk(timeout=0.0)
             if not timestamps:
                 break
-            nbSamples += len(timestamps)
-            self.tabTimestamp.extend(timestamps)
-            self.tabVal.extend(sample[0] for sample in samples)
-        self.removeOldValues()
-        return nbSamples
-
-    def removeOldValues(self):
-        """
-        Remove the values older than the window
-        """
-        while self.tabTimestamp and self.tabTimestamp[-1] - self.tabTimestamp[0] > self.window:
-            self.tabTimestamp.popleft()
-            self.tabVal.popleft()
+            count += len(timestamps)
+            self.timestamps.extend(timestamps)
+            self.values.extend(sample[0] for sample in samples)
+        self._remove_old_values()
+        return count
 
     def close(self):
         """
         Disconnect from the stream, the values already received are kept
         """
-        self.inlet = None
+        self._inlet = None
+
+    def _remove_old_values(self):
+        """
+        Remove the values older than the window
+        """
+        while self.timestamps and self.timestamps[-1] - self.timestamps[0] > self.window:
+            self.timestamps.popleft()
+            self.values.popleft()
 
 
-def getStream(listStream: list, nameStream: str) -> int:
+def find_stream(streams: list[StreamRecorder], name: str) -> StreamRecorder | None:
     """
-    :param listStream: list of StreamRecorder
-    :param nameStream: String of name in list
-    :return : The place of the stream with the name in parameters
+    :return: the first stream with this name, None if there isn't one
     """
-    return [stream.name for stream in listStream].index(nameStream)
+    return next((stream for stream in streams if stream.name == name), None)

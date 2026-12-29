@@ -9,200 +9,105 @@ from pylsl.util import LostError, TimeoutError
 from toga.style import Pack
 from toga.style.pack import COLUMN, ROW
 
-from appvisulsl.graph import createGraph
-from appvisulsl.streams import StreamRecorder, getStream
-
-GRAPH_PERIOD = 3  # seconds between two generations of the graphs
-RECORD_PERIOD = 0.05  # seconds between two readings of the streams
+from appvisulsl.streams import StreamRecorder, find_stream
+from appvisulsl.widgets import GraphPanel, PreferencePanel, TaskPanel
 
 
 class AppLSLVisu(toga.App):
 
     def startup(self):
         """
-        Construct and show the Toga application.
+        Construct and show the Toga application
         """
-        self.tabStreams = []  # StreamRecorder of each stream found
-        self.streamChoose = None  # the only stream to display, None for all of them
-        self.listImgGraph = []  # (stream, ImageView) displayed
-        self.taskGraph = None
-        self.taskRecord = None
+        self.streams = []  # StreamRecorder of each stream found
 
-        # Create boxes
-        self.mainBox = toga.Box(style=Pack(direction=COLUMN))
-        self.boxButtonGraph = toga.Box(style=Pack(direction=COLUMN))
-        self.boxButtonRecord = toga.Box(style=Pack(direction=COLUMN))
-        self.boxButtonGetStream = toga.Box(style=Pack(direction=COLUMN))
-        self.boxButtonPreference = toga.Box(style=Pack(direction=COLUMN))
-        self.bigBoxButtonOne = toga.Box(style=Pack(direction=ROW))
-        self.bigBoxButtonTwo = toga.Box(style=Pack(direction=ROW))
-        self.boxGraph = toga.Box(style=Pack(direction=COLUMN))
+        self.search_button = toga.Button("Get all LSL streams", on_press=self.search_streams)
+        self.preference_panel = PreferencePanel(on_choose=self.choose_stream)
+        self.graph_panel = GraphPanel()
+        self.graph_task = TaskPanel(
+            "Start visualisation", "Stop generating graph", self.graph_panel.keep_updated)
+        self.record_task = TaskPanel("Start recording LSL", "Stop record", self.record_streams)
 
-        # Create the buttons
-        self.buttonGetStream = toga.Button("Get all LSL streams", on_press=self.getStreams)
-        self.buttonGraph = toga.Button("Start visualisation", on_press=self.startGraph)
-        self.buttonStopGraph = toga.Button("Stop generating graph", on_press=self.stopGraph)
-        self.buttonRecord = toga.Button("Start recording LSL", on_press=self.startRecord)
-        self.buttonStopRecord = toga.Button("Stop record", on_press=self.stopRecord)
-        self.buttonPreference = toga.Button("Preference", on_press=self.preference)
+        search_box = toga.Box(style=Pack(direction=COLUMN), children=[self.search_button])
+        content = toga.Box(style=Pack(direction=COLUMN), children=[
+            toga.Box(style=Pack(direction=ROW), children=[search_box, self.preference_panel]),
+            toga.Box(style=Pack(direction=ROW), children=[self.graph_task, self.record_task]),
+            self.graph_panel,
+        ])
 
-        # Create the widgets of the preference
-        self.textInput = toga.TextInput(placeholder="Enter the name of the stream")
-        self.buttonConfirm = toga.Button("Confirm", on_press=self.chooseStream)
-        self.buttonBack = toga.Button("Back", on_press=self.backPreference)
-
-        # Add the boxes to the main box
-        self.boxButtonGetStream.add(self.buttonGetStream)
-        self.bigBoxButtonOne.add(self.boxButtonGetStream, self.boxButtonPreference)
-        self.bigBoxButtonTwo.add(self.boxButtonGraph, self.boxButtonRecord)
-        self.mainBox.add(self.bigBoxButtonOne, self.bigBoxButtonTwo, self.boxGraph)
-
-        # Create the main window
         self.main_window = toga.MainWindow(title=self.formal_name)
-        self.main_window.content = toga.ScrollContainer(content=self.mainBox)
+        self.main_window.content = toga.ScrollContainer(content=content)
         self.main_window.show()
 
-    @staticmethod
-    def setContent(box, *widgets):
+    async def search_streams(self, widget):
         """
-        Replace the content of a box
+        Find all the streams, and show the buttons to use them
         """
-        box.clear()
-        box.add(*widgets)
-
-    async def getStreams(self, widget):
-        """
-        Get all streams and add all button for start record, generate graph etc.
-        """
-        self.buttonGetStream.enabled = False
+        self.search_button.enabled = False
         try:
             # The search blocks for one second, so it is done outside the interface thread
-            listStream = await asyncio.to_thread(resolve_streams)
+            streams_info = await asyncio.to_thread(resolve_streams)
         finally:
-            self.buttonGetStream.enabled = True
+            self.search_button.enabled = True
 
-        self.stopRecord()
-        self.stopGraph()
-        self.tabStreams = [StreamRecorder(stream) for stream in listStream]
-        self.streamChoose = None
-        self.createViews()
-        self.setContent(self.boxButtonPreference, self.buttonPreference)
+        self.record_task.reset()
+        self.graph_task.reset()
+        self.streams = [StreamRecorder(info) for info in streams_info]
+        self.graph_panel.show_streams(self.streams)
+        self.preference_panel.reset()
 
-        if self.tabStreams:
-            message = f"List of stream found :\n{self.listNames()}"
+        if self.streams:
+            message = f"List of stream found :\n{self.list_names()}"
         else:
             message = "No streams found"
-        await self.main_window.dialog(toga.InfoDialog("Information", message))
+        await self.show_message("Information", message)
 
-    def listNames(self) -> str:
+    async def choose_stream(self, name: str):
         """
-        :return : the names of the streams found, one by line
+        Display only the stream with this name
         """
-        return "".join(f"- {stream.name}\n" for stream in self.tabStreams)
+        if not self.streams:
+            await self.show_message(
+                "Error", "No streams detected, please retry \"Get all LSL streams\"")
+            return
 
-    def createViews(self):
-        """
-        Create an empty image for each stream to display
-        """
-        streams = self.tabStreams if self.streamChoose is None else [self.streamChoose]
-        self.listImgGraph = [
-            (stream, toga.ImageView(style=Pack(width=300, height=300))) for stream in streams
-        ]
-        self.setContent(self.boxGraph, *(view for _, view in self.listImgGraph))
+        stream = find_stream(self.streams, name)
+        if stream is None:
+            await self.show_message(
+                "Error",
+                f"The stream has not been found, please try again\nList stream :\n{self.list_names()}")
+            return
 
-    def startGraph(self, widget):
-        """
-        Start generating the graphs
-        """
-        self.setContent(self.boxButtonGraph, self.buttonStopGraph)
-        self.taskGraph = asyncio.create_task(self.regenGraph())
+        self.graph_panel.show_streams([stream])
+        self.preference_panel.reset()
+        await self.show_message("Success", "The stream has been found")
 
-    def stopGraph(self, widget=None):
+    async def record_streams(self):
         """
-        Stop generating the graphs, the last ones stay displayed
+        Record all the streams at the same time
         """
-        if self.taskGraph is not None:
-            self.taskGraph.cancel()
-            self.taskGraph = None
-        self.setContent(self.boxButtonGraph, self.buttonGraph)
+        await asyncio.gather(*(self.record_stream(stream) for stream in self.streams))
 
-    async def regenGraph(self):
+    async def record_stream(self, stream: StreamRecorder):
         """
-        Regenerate the graphs every GRAPH_PERIOD seconds
-        """
-        while True:
-            for stream, view in self.listImgGraph:
-                view.image = toga.Image(createGraph(stream.name, stream.tabTimestamp, stream.tabVal))
-            await asyncio.sleep(GRAPH_PERIOD)
-
-    def startRecord(self, widget):
-        """
-        Start recording the data of the streams
-        """
-        self.setContent(self.boxButtonRecord, self.buttonStopRecord)
-        self.taskRecord = asyncio.create_task(self.recordData())
-
-    def stopRecord(self, widget=None):
-        """
-        Stop recording the data of the streams
-        """
-        if self.taskRecord is not None:
-            self.taskRecord.cancel()
-            self.taskRecord = None
-        self.setContent(self.boxButtonRecord, self.buttonRecord)
-
-    async def recordData(self):
-        """
-        Record the data of all the streams at the same time
-        """
-        await asyncio.gather(*(self.recordStream(stream) for stream in self.tabStreams))
-
-    async def recordStream(self, stream):
-        """
-        Read the data of one stream every RECORD_PERIOD seconds
+        Record one stream, and warn the user if it disappears
         """
         try:
-            await asyncio.to_thread(stream.connect)
-            while True:
-                stream.pull()
-                await asyncio.sleep(RECORD_PERIOD)
+            await stream.record()
         except (TimeoutError, LostError):
-            await self.main_window.dialog(
-                toga.InfoDialog("Error", f"The stream {stream.name} is no longer available"))
-        finally:
-            stream.close()
+            await self.show_message("Error", f"The stream {stream.name} is no longer available")
 
-    def preference(self, widget):
+    def list_names(self) -> str:
         """
-        For setting just one stream who is generated
+        :return: the names of the streams found, one by line
         """
-        self.setContent(self.boxButtonPreference, self.textInput, self.buttonConfirm, self.buttonBack)
+        return "".join(f"- {stream.name}\n" for stream in self.streams)
 
-    async def chooseStream(self, widget):
+    async def show_message(self, title: str, message: str):
         """
-        Method who makes all change when a stream is chosen
+        Show a dialog, and wait for the user to close it
         """
-        if not self.tabStreams:
-            dialog = toga.InfoDialog("Error", "No streams detected, please retry \"Get all LSL streams\"")
-        else:
-            try:
-                place = getStream(self.tabStreams, self.textInput.value)
-            except ValueError:
-                dialog = toga.InfoDialog(
-                    "Error",
-                    f"The stream has not been found, please try again\nList stream :\n{self.listNames()}")
-            else:
-                self.streamChoose = self.tabStreams[place]
-                self.createViews()
-                self.backPreference(widget)
-                dialog = toga.InfoDialog("Success", "The stream has been found")
-        await self.main_window.dialog(dialog)
-
-    def backPreference(self, widget):
-        """
-        Close the preference
-        """
-        self.setContent(self.boxButtonPreference, self.buttonPreference)
+        await self.main_window.dialog(toga.InfoDialog(title, message))
 
 
 def main():

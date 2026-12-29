@@ -4,4 +4,4 @@ import os
 os.environ["TOGA_BACKEND"] = "toga_dummy"
 
 # On Android, appvisulsl must be imported before pylsl
-import appvisulsl  # noqa: E402, F401
+import appvisulsl  # noqa: F401
