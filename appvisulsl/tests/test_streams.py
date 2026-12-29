@@ -1,10 +1,12 @@
+import asyncio
 import time
 import uuid
 
 import pytest
 from pylsl import StreamInfo, StreamOutlet, cf_string, resolve_byprop
-from pylsl.util import TimeoutError
+from pylsl.util import LostError, TimeoutError
 
+from appvisulsl import streams
 from appvisulsl.streams import StreamRecorder, find_stream
 
 
@@ -72,6 +74,18 @@ def test_old_values_are_removed(create_stream):
     assert list(recorder.values) == [2, 3, 4]
 
 
+def test_old_values_are_removed_when_the_clock_goes_back(create_stream):
+    outlet, recorder = create_stream("Clock", window=2.0)
+    connect(outlet, recorder)
+    for i in range(3):
+        outlet.push_sample([i, 0], 100000 + i)
+    assert pull_until(recorder, 3) == 3
+    for i in range(5):
+        outlet.push_sample([i + 10, 0], 10 + i)
+    assert pull_until(recorder, 5) == 5
+    assert list(recorder.values) == [12, 13, 14]
+
+
 def test_record_can_be_restarted(create_stream):
     outlet, recorder = create_stream("Restart")
     connect(outlet, recorder)
@@ -103,6 +117,58 @@ def test_stream_gone_during_the_record():
     start = time.monotonic()
     assert recorder.pull() == 0
     assert time.monotonic() - start < 0.5
+
+
+def test_stream_lost_is_reported(create_stream, monkeypatch):
+    monkeypatch.setattr(streams, "SILENCE_DELAY", 0.5)
+    source_id = uuid.uuid4().hex
+    outlet = StreamOutlet(StreamInfo("Lost", "EEG", 1, 100, "float32", source_id))
+    recorder = StreamRecorder(resolve_byprop("source_id", source_id, timeout=10)[0])
+
+    async def record():
+        nonlocal outlet
+        task = asyncio.create_task(recorder.record())
+        while not outlet.have_consumers():
+            await asyncio.sleep(0.01)
+        outlet = None
+        await asyncio.wait_for(task, 15)
+
+    with pytest.raises(LostError):
+        asyncio.run(record())
+
+
+def test_silent_stream_is_not_lost(create_stream, monkeypatch):
+    monkeypatch.setattr(streams, "SILENCE_DELAY", 0.1)
+    outlet, recorder = create_stream("Silent")
+
+    async def record():
+        task = asyncio.create_task(recorder.record())
+        await asyncio.sleep(4)
+        assert not task.done()
+        outlet.push_sample([3, 0])
+        while not recorder.values:
+            await asyncio.sleep(0.01)
+        task.cancel()
+
+    asyncio.run(asyncio.wait_for(record(), 15))
+    assert list(recorder.values) == [3]
+
+
+def test_stop_during_the_connection(create_stream):
+    outlet, recorder = create_stream("Quick")
+
+    async def record():
+        task = asyncio.create_task(recorder.record())
+        await asyncio.sleep(0)  # the connection starts in its thread
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(record())  # it waits for the end of the thread
+    assert recorder._inlet is None
+    end = time.monotonic() + 5
+    while outlet.have_consumers() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not outlet.have_consumers()
 
 
 def test_string_stream(create_stream):

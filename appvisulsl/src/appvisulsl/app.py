@@ -25,8 +25,10 @@ class AppLSLVisu(toga.App):
         self.preference_panel = PreferencePanel(on_choose=self.choose_stream)
         self.graph_panel = GraphPanel()
         self.graph_task = TaskPanel(
-            "Start visualisation", "Stop generating graph", self.graph_panel.keep_updated)
-        self.record_task = TaskPanel("Start recording LSL", "Stop record", self.record_streams)
+            "Start visualisation", "Stop generating graph", self.graph_panel.keep_updated,
+            on_error=self.show_error)
+        self.record_task = TaskPanel(
+            "Start recording LSL", "Stop record", self.record_streams, on_error=self.show_error)
 
         search_box = toga.Box(style=Pack(direction=COLUMN), children=[self.search_button])
         content = toga.Box(style=Pack(direction=COLUMN), children=[
@@ -96,6 +98,15 @@ class AppLSLVisu(toga.App):
             await stream.record()
         except (TimeoutError, LostError):
             await self.show_message("Error", f"The stream {stream.name} is no longer available")
+        except Exception as error:
+            # The other streams must still be recorded
+            await self.show_error(error)
+
+    async def show_error(self, error: Exception):
+        """
+        Show an unexpected error
+        """
+        await self.show_message("Error", f"An unexpected error occurred: {error!r}")
 
     def list_names(self) -> str:
         """

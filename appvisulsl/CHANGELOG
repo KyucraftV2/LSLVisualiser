@@ -8,6 +8,12 @@
 * A stream which disappears no longer blocks the application, a message is displayed
 * The APK contains liblsl 1.17.7, and requires a 64-bit device with Android 7 or later
 * All the samples received are recorded, instead of about one per reading
+* A stream which disappears during the recording is reported, instead of leaving a frozen graph
+* The graphs are drawn in the background, and faster for the streams with a high rate
+* The start button comes back when a recording or a visualisation ends by itself, and errors are displayed
+* A stream with "$" in its name no longer stops the graphs
+* Old values are removed when the clock of the sender goes back
+* Stopping a recording during the connection closes the connection
 
 ## 0.0.1 (21 Apr 2023)
 

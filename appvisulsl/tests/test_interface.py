@@ -2,6 +2,7 @@
 Tests of the interface as the user sees it: the buttons pressed, the graphs displayed, the dialogs shown
 """
 import asyncio
+import threading
 import time
 
 import pytest
@@ -9,6 +10,8 @@ import toga
 from pylsl import StreamInfo, StreamOutlet, resolve_byprop
 
 from appvisulsl import app as app_module
+from appvisulsl import widgets
+from appvisulsl.graph import create_graph
 
 GET_STREAMS = "Get all LSL streams"
 START_GRAPH = "Start visualisation"
@@ -189,6 +192,37 @@ async def test_stream_gone(user, network):
     await user.press(START_RECORD)
     await user.wait_for(lambda: len(user.dialogs) == 2)
     assert user.dialogs[1] == ("Error", "The stream Gone is no longer available")
+    await user.wait_for(lambda: START_RECORD in user.buttons)
+
+
+@scenario
+async def test_graph_error(user, network):
+    add_stream(network, "A")
+    await user.press(GET_STREAMS)
+    user.app.streams[0].timestamps.append(0)  # a timestamp without value can't be drawn
+    await user.press(START_GRAPH)
+    await user.wait_for(lambda: len(user.dialogs) == 2)
+    assert user.dialogs[1][1].startswith("An unexpected error occurred: ValueError")
+    assert START_GRAPH in user.buttons
+
+
+@scenario
+async def test_interface_is_not_blocked_by_the_graphs(user, network):
+    drawing, finish = threading.Event(), threading.Event()
+
+    def slow_graph(*args):
+        drawing.set()
+        assert finish.wait(5), "The interface is blocked"
+        return create_graph(*args)
+
+    add_stream(network, "A")
+    await user.press(GET_STREAMS)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(widgets, "create_graph", slow_graph)
+        await user.press(START_GRAPH)
+        await user.wait_for(drawing.is_set)
+        finish.set()
+        await user.wait_for(lambda: None not in user.images)
 
 
 @scenario

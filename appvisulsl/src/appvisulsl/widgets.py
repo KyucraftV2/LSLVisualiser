@@ -34,19 +34,35 @@ class TaskPanel(Panel):
     Button which starts a background task, replaced by a button which stops it while the task is active
     """
 
-    def __init__(self, start_text: str, stop_text: str, job):
+    def __init__(self, start_text: str, stop_text: str, job, on_error):
         """
         :param job: coroutine function to run in the background
+        :param on_error: coroutine function called with the exception, if the job fails
         """
         super().__init__()
         self._job = job
+        self._on_error = on_error
         self._task = None
         self._start_button = toga.Button(start_text, on_press=self._start)
         self._stop_button = toga.Button(stop_text, on_press=self._stop)
 
     def _start(self, widget):
         self.show(self._stop_button)
-        self._task = asyncio.create_task(self._job())
+        self._task = asyncio.create_task(self._run())
+
+    async def _run(self):
+        """
+        Run the job, and show the start button if it ends by itself
+        """
+        error = None
+        try:
+            await self._job()
+        except Exception as exception:
+            error = exception
+        self._task = None
+        self.show(self._start_button)
+        if error is not None:
+            await self._on_error(error)
 
     def _stop(self, widget):
         self.reset()
@@ -117,5 +133,8 @@ class GraphPanel(Panel):
         """
         while True:
             for stream, view in self._graphs:
-                view.image = toga.Image(create_graph(stream.name, stream.timestamps, stream.values))
+                # The drawing is slow, so it is done outside the interface thread, on a copy of the values
+                image = await asyncio.to_thread(
+                    create_graph, stream.name, list(stream.timestamps), list(stream.values))
+                view.image = toga.Image(image)
             await asyncio.sleep(GRAPH_PERIOD)
