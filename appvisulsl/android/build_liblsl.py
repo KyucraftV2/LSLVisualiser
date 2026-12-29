@@ -21,9 +21,9 @@ ABIS = ["arm64-v8a", "x86_64"]
 WHEELS = Path(__file__).resolve().parent / "wheels"
 
 
-def buildLibrary(ndk: Path, source: Path, build: Path, abi: str) -> bytes:
+def build_library(ndk: Path, source: Path, build: Path, abi: str) -> bytes:
     """
-    :return : the content of liblsl.so
+    :return: the content of liblsl.so
     """
     subprocess.run([
         "cmake", "-G", "Ninja", "-S", source, "-B", build,
@@ -40,23 +40,23 @@ def buildLibrary(ndk: Path, source: Path, build: Path, abi: str) -> bytes:
     return next(build.rglob("liblsl.so")).read_bytes()
 
 
-def createWheel(library: bytes, licence: bytes, abi: str) -> Path:
+def create_wheel(library: bytes, licence: bytes, abi: str) -> Path:
     """
     Create a wheel with the layout expected by Chaquopy, which finds the libraries in chaquopy/lib
     """
-    distInfo = f"chaquopy_liblsl-{VERSION}.dist-info"
+    dist_info = f"chaquopy_liblsl-{VERSION}.dist-info"
     tag = f"py3-none-android_{MIN_API}_{abi.replace('-', '_')}"
     files = {
         "chaquopy/lib/liblsl.so": library,
-        f"{distInfo}/LICENSE": licence,
-        f"{distInfo}/METADATA": f"Metadata-Version: 2.1\nName: chaquopy-liblsl\nVersion: {VERSION}\n".encode(),
-        f"{distInfo}/WHEEL": f"Wheel-Version: 1.0\nGenerator: build_liblsl.py\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(),
+        f"{dist_info}/LICENSE": licence,
+        f"{dist_info}/METADATA": f"Metadata-Version: 2.1\nName: chaquopy-liblsl\nVersion: {VERSION}\n".encode(),
+        f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: build_liblsl.py\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(),
     }
     record = ""
     for name, content in files.items():
         digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
         record += f"{name},sha256={digest},{len(content)}\n"
-    files[f"{distInfo}/RECORD"] = f"{record}{distInfo}/RECORD,,\n".encode()
+    files[f"{dist_info}/RECORD"] = f"{record}{dist_info}/RECORD,,\n".encode()
 
     path = WHEELS / f"chaquopy_liblsl-{VERSION}-{tag}.whl"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as wheel:
@@ -75,8 +75,8 @@ def main():
         subprocess.run(["git", "clone", "--depth", "1", "--branch", f"v{VERSION}",
                         "https://github.com/sccn/liblsl", source], check=True)
         for abi in ABIS:
-            library = buildLibrary(ndk, source, Path(directory) / abi, abi)
-            print(createWheel(library, (source / "LICENSE").read_bytes(), abi))
+            library = build_library(ndk, source, Path(directory) / abi, abi)
+            print(create_wheel(library, (source / "LICENSE").read_bytes(), abi))
 
 
 if __name__ == "__main__":
