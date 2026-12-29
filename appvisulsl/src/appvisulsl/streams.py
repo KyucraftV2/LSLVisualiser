@@ -2,11 +2,14 @@
 Reception of the data sent by the LSL streams
 """
 import asyncio
+import time
 from collections import deque
 
-from pylsl import StreamInlet
+from pylsl import StreamInlet, resolve_streams
+from pylsl.util import LostError
 
 RECORD_PERIOD = 0.05  # seconds between two readings of a stream
+SILENCE_DELAY = 5.0  # seconds without data before checking that a stream still exists
 
 
 class StreamRecorder:
@@ -32,9 +35,20 @@ class StreamRecorder:
         :raise pylsl.util.TimeoutError, pylsl.util.LostError: the stream is no longer available
         """
         try:
-            await asyncio.to_thread(self.connect)
+            # The inlet is stored here and not in the thread: if the task is cancelled during the connection,
+            # the inlet is forgotten, which closes it
+            self._inlet = await asyncio.to_thread(self._open_inlet)
+            last_reception = time.monotonic()
             while True:
-                self.pull()
+                if self.pull():
+                    last_reception = time.monotonic()
+                elif time.monotonic() - last_reception > SILENCE_DELAY:
+                    # liblsl tries to reconnect to a lost stream without telling it. A stream can also be
+                    # silent for a long time, like the markers, so it is searched on the network
+                    available = await asyncio.to_thread(self._is_available)
+                    if not self.pull() and not available:
+                        raise LostError(f"The stream {self.name} has been lost")
+                    last_reception = time.monotonic()
                 await asyncio.sleep(RECORD_PERIOD)
         finally:
             self.close()
@@ -45,10 +59,7 @@ class StreamRecorder:
         interface thread
         :param timeout: maximum waiting time in seconds
         """
-        inlet = StreamInlet(self.stream_info)
-        # Without this call, the first pull_chunk would wait forever if the stream no longer exists
-        inlet.open_stream(timeout)
-        self._inlet = inlet
+        self._inlet = self._open_inlet(timeout)
 
     def pull(self) -> int:
         """
@@ -72,11 +83,29 @@ class StreamRecorder:
         """
         self._inlet = None
 
+    def _open_inlet(self, timeout: float = 5.0) -> StreamInlet:
+        inlet = StreamInlet(self.stream_info)
+        # Without this call, the first pull_chunk would wait forever if the stream no longer exists
+        inlet.open_stream(timeout)
+        return inlet
+
+    def _is_available(self) -> bool:
+        """
+        Search the stream on the network. It takes two seconds, so it must not be called from the interface
+        thread
+        """
+        def identity(info):
+            # The uid changes when the sender restarts, not the source_id
+            return (info.name(), info.source_id()) if info.source_id() else info.uid()
+
+        return any(identity(info) == identity(self.stream_info) for info in resolve_streams(2.0))
+
     def _remove_old_values(self):
         """
-        Remove the values older than the window
+        Remove the values outside the window. They can also be in the future, if the clock of the sender went
+        back (after a restart for example)
         """
-        while self.timestamps and self.timestamps[-1] - self.timestamps[0] > self.window:
+        while self.timestamps and abs(self.timestamps[-1] - self.timestamps[0]) > self.window:
             self.timestamps.popleft()
             self.values.popleft()
 
