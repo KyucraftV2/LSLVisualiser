@@ -1,17 +1,20 @@
-# This project was generated with Unknown using template: https://github.com/beeware/briefcase-template@v0.3.14
+# This project was generated with Briefcase, and updated for Briefcase 0.4.8
 [tool.briefcase]
 project_name = "appvisulsl"
 bundle = "com.example"
-version = "0.0.1"
-url = "https://example.com/appvisulsl"
-license = "BSD license"
-author = "Killian Reiner"
-author_email = "k.reiner@freeline-web.fr"
+version = "1.4.0"
+url = "https://github.com/KyucraftV2/LSLVisualiser"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Killian Reiner", email = "k.reiner@freeline-web.fr" },
+]
 
 [tool.briefcase.app.appvisulsl]
 formal_name = "appvisulsl"
-description = "My first application"
-long_description = """More details about the app should go here.
+description = "Visualise the data of LSL (Lab Streaming Layer) streams"
+long_description = """LSL Visualiser finds the LSL (Lab Streaming Layer) streams of the network,
+records their data and displays it as graphs.
 """
 icon = "src/appvisulsl/resources/appvisulsl"
 sources = [
@@ -22,8 +25,8 @@ test_sources = [
 ]
 
 requires = [
-    "matplotlib==3.6.0",
-    "pylsl"
+    "matplotlib~=3.8",
+    "pylsl~=1.20",
 ]
 test_requires = [
     "pytest",
@@ -31,13 +34,13 @@ test_requires = [
 
 [tool.briefcase.app.appvisulsl.macOS]
 requires = [
-    "toga-cocoa~=0.3.1",
-    "std-nslog~=1.0.0"
+    "toga-cocoa~=0.6.0",
+    "std-nslog~=2.0.0; python_version < '3.14'",
 ]
 
 [tool.briefcase.app.appvisulsl.linux]
 requires = [
-    "toga-gtk~=0.3.1",
+    "toga-gtk~=0.6.0",
 ]
 
 [tool.briefcase.app.appvisulsl.linux.system.debian]
@@ -45,18 +48,18 @@ system_requires = [
     # Needed to compile pycairo wheel
     "libcairo2-dev",
     # Needed to compile PyGObject wheel
-    "libgirepository1.0-dev",
+    "libgirepository-2.0-dev",
 ]
 
 system_runtime_requires = [
     # Needed to provide GTK
-    "libgtk-3-0",
-    # Needed to provide GI bindings to GTK
-    "libgirepository-1.0-1",
     "gir1.2-gtk-3.0",
+    # Needed to provide GI bindings to GTK
+    "libgirepository-2.0-0",
+    # Dependencies that GTK looks for at runtime
+    "libcanberra-gtk3-module",
     # Needed to provide WebKit2 at runtime
-    # "libwebkit2gtk-4.0-37",
-    # "gir1.2-webkit2-4.0",
+    # "gir1.2-webkit2-4.1",
 ]
 
 [tool.briefcase.app.appvisulsl.linux.system.rhel]
@@ -104,7 +107,7 @@ system_runtime_requires = [
 ]
 
 [tool.briefcase.app.appvisulsl.linux.appimage]
-manylinux = "manylinux2014"
+manylinux = "manylinux_2_28"
 
 system_requires = [
     # Needed to compile pycairo wheel
@@ -127,31 +130,40 @@ linuxdeploy_plugins = [
 
 [tool.briefcase.app.appvisulsl.linux.flatpak]
 flatpak_runtime = "org.gnome.Platform"
-flatpak_runtime_version = "44"
+flatpak_runtime_version = "48"
 flatpak_sdk = "org.gnome.Sdk"
 
 [tool.briefcase.app.appvisulsl.windows]
 requires = [
-    "toga-winforms~=0.3.1",
+    "toga-winforms~=0.6.0",
 ]
 
 # Mobile deployments
 [tool.briefcase.app.appvisulsl.iOS]
 requires = [
-    "toga-iOS~=0.3.1",
-    "std-nslog~=1.0.0"
+    "toga-iOS~=0.6.0",
 ]
 
+# Must be built with Python 3.13, the latest version for which Chaquopy provides Matplotlib.
 [tool.briefcase.app.appvisulsl.android]
 requires = [
-    "toga-android~=0.3.1",
-    "pylsl"
+    "toga-android~=0.6.0",
+    "matplotlib==3.8.4",
+    # The native LSL library, see android/build_liblsl.py
+    "chaquopy-liblsl==1.17.7",
 ]
-build_gradle_extra_content = "android.defaultConfig.python.pip.options '--extra-index-url', 'https://chaquo.com/pypi-test/'"
+requirement_installer_args = [
+    "--find-links", "./android/wheels",
+]
+
+base_theme = "Theme.Material3.DayNight"
+
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.13.0",
+]
 
 # Web deployments
 [tool.briefcase.app.appvisulsl.web]
 requires = [
-    "toga-web~=0.3.1",
+    "toga-web~=0.6.0",
 ]
-style_framework = "Shoelace v2.3"

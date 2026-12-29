@@ -1,162 +1,33 @@
 """
-My first application
+Visualisation of the data sent by LSL (Lab Streaming Layer) streams
 """
 import asyncio
-import io
-import tempfile
 
-import matplotlib.pyplot as plt
 import toga
-from pylsl import *
+from pylsl import resolve_streams
+from pylsl.util import LostError, TimeoutError
 from toga.style import Pack
 from toga.style.pack import COLUMN, ROW
 
+from appvisulsl.graph import createGraph
+from appvisulsl.streams import StreamRecorder, getStream
+
+GRAPH_PERIOD = 3  # seconds between two generations of the graphs
+RECORD_PERIOD = 0.05  # seconds between two readings of the streams
+
 
 class AppLSLVisu(toga.App):
-    nbGraphGenerated = 0  # number of generated graph
-    isRecord = True
-    isGenerateGraph = False
-    tabVal = [0]
-    tabTimestamp = [0]
-    nbValPlot = 0
-    tabStreams = []
-    countId = 0
-    streamChoose = False
-
-    def createGraph(self):
-        """
-        Generate data
-        """
-        if AppLSLVisu.streamChoose:
-            placeStream = getStream(AppLSLVisu.tabStreams, self.textInput.value)
-            plt.figure()
-            plt.plot(AppLSLVisu.tabTimestamp[placeStream], AppLSLVisu.tabVal[placeStream])
-            plt.xlabel("timestamp")
-            plt.ylabel("value")
-            plt.title("Graph of the stream " + AppLSLVisu.tabStreams[placeStream].name())
-
-            try:
-                self.boxGraph.clear()
-            except:
-                pass
-
-            buf = io.BytesIO()
-            plt.savefig(buf, format='png')
-            if AppLSLVisu.nbGraphGenerated % 2 == 0 and len(AppLSLVisu.tabTimestamp[1]) > 2:
-                AppLSLVisu.tabVal[placeStream] = AppLSLVisu.tabVal[placeStream][AppLSLVisu.nbValPlot - 2:]
-                AppLSLVisu.tabTimestamp[placeStream] = AppLSLVisu.tabTimestamp[placeStream][AppLSLVisu.nbValPlot - 2:]
-                AppLSLVisu.nbValPlot = 0
-            fp = tempfile.NamedTemporaryFile()
-            fp.name = fp.name + AppLSLVisu.tabStreams[placeStream].name()
-            with open(f"{fp.name}.png", 'wb') as f:
-                f.write(buf.getvalue())
-            self.listTempFile[0]=fp.name
-            plt.close()
-        else:
-            for i in range(len(AppLSLVisu.tabStreams)):
-                # Create the figure and the plot
-                plt.figure()
-                plt.plot(AppLSLVisu.tabTimestamp[i], AppLSLVisu.tabVal[i])
-                plt.xlabel("timestamp")
-                plt.ylabel("value")
-                plt.title("Graph of the stream " + AppLSLVisu.tabStreams[i].name())
-
-                # Trying to remove the previous graph
-                try:
-                    self.listBoxGraph[i].clear()
-                except:
-                    pass
-
-                # Save the graph in a temporary file
-                buf = io.BytesIO()
-                plt.savefig(buf, format='png')
-                if AppLSLVisu.nbGraphGenerated % 2 == 0 and len(AppLSLVisu.tabTimestamp[1]) > 2:
-                    AppLSLVisu.tabVal[i] = AppLSLVisu.tabVal[i][AppLSLVisu.nbValPlot - 2:]
-                    AppLSLVisu.tabTimestamp[i] = AppLSLVisu.tabTimestamp[i][AppLSLVisu.nbValPlot - 2:]
-                    AppLSLVisu.nbValPlot = 0
-                fp = tempfile.NamedTemporaryFile()
-                fp.name = fp.name + AppLSLVisu.tabStreams[i].name()
-                with open(f"{fp.name}.png", 'wb') as f:
-                    f.write(buf.getvalue())
-                self.listTempFile[i] = fp.name
-                plt.close()
-
-        AppLSLVisu.nbGraphGenerated += 1
-
-    def displayGraph(self, widget):
-        """
-        Display the graph
-        """
-        # Create the graph
-        self.createGraph()
-
-        # Create button
-        self.boutonStopChart = toga.Button("Stop generating graph", on_press=self.stopGenerateGraph)
-        self.boxButtonGraph.add(self.boutonStopChart)
-
-        if AppLSLVisu.streamChoose:
-            save = self.listTempFile[0] + ".png"
-            self.image = toga.Image(save)
-            self.imageGraph = toga.ImageView(image=self.image, id=f"view{AppLSLVisu.countId}")
-            self.listImgGraph[0] = self.imageGraph
-            self.imageGraph.style.update(width=300, height=300)
-            self.boxGraph.add(self.imageGraph)
-            AppLSLVisu.countId += 1
-        else:
-            # Display the graph
-            for i in range(len(AppLSLVisu.tabStreams)):
-                save = self.listTempFile[i] + ".png"
-                self.image = toga.Image(save)
-                self.imageGraph = toga.ImageView(image=self.image, id=f"view{AppLSLVisu.countId}")
-                self.listImgGraph[i] = self.imageGraph
-                self.imageGraph.style.update(width=300, height=300)
-                self.listBoxGraph[i].add(self.imageGraph)
-                AppLSLVisu.countId += 1
-
-        # Remove the button
-        if AppLSLVisu.nbGraphGenerated >= 1:
-            self.boxButtonGraph.remove(self.buttonGraph)
-
-        # Start the background task
-        self.add_background_task(self.regenGraph)
-        AppLSLVisu.isGenerateGraph = True
-
-    async def regenGraph(self, widget):
-        """
-        Regenerate the graph every 3 seconds
-        """
-        await asyncio.sleep(3)
-
-        # Create the graph
-        self.createGraph()
-
-        if AppLSLVisu.streamChoose:
-            save = self.listTempFile[0] + ".png"
-            self.image = toga.Image(save)
-            self.imageGraph = toga.ImageView(image=self.image, id=f"view{AppLSLVisu.countId}")
-            self.imageGraph.style.update(width=300, height=300)
-            self.listImgGraph[0] = self.imageGraph
-            self.boxGraph.add(self.imageGraph)
-            AppLSLVisu.countId += 1
-        else:
-            # Display the graph
-            for i in range(len(AppLSLVisu.tabStreams)):
-                save = self.listTempFile[i] + ".png"
-                self.image = toga.Image(save)
-                self.imageGraph = toga.ImageView(image=self.image, id=f"view{AppLSLVisu.countId}")
-                self.imageGraph.style.update(width=300, height=300)
-                self.listImgGraph[i] = self.imageGraph
-                self.listBoxGraph[i].add(self.imageGraph)
-                AppLSLVisu.countId += 1
-
-        # Start the background task
-        if AppLSLVisu.isGenerateGraph:
-            self.add_background_task(self.regenGraph)
 
     def startup(self):
         """
         Construct and show the Toga application.
         """
+        self.tabStreams = []  # StreamRecorder of each stream found
+        self.streamChoose = None  # the only stream to display, None for all of them
+        self.listImgGraph = []  # (stream, ImageView) displayed
+        self.taskGraph = None
+        self.taskRecord = None
+
         # Create boxes
         self.mainBox = toga.Box(style=Pack(direction=COLUMN))
         self.boxButtonGraph = toga.Box(style=Pack(direction=COLUMN))
@@ -165,176 +36,173 @@ class AppLSLVisu(toga.App):
         self.boxButtonPreference = toga.Box(style=Pack(direction=COLUMN))
         self.bigBoxButtonOne = toga.Box(style=Pack(direction=ROW))
         self.bigBoxButtonTwo = toga.Box(style=Pack(direction=ROW))
+        self.boxGraph = toga.Box(style=Pack(direction=COLUMN))
 
-        # Create the button
-        self.buttonGraph = toga.Button("Start visualisation", on_press=self.displayGraph)
-        self.buttonRecordData = toga.Button("Starting recording LSL", on_press=self.startRecord)
-        self.buttonGetStream = toga.Button("Get all LSL streams", on_press=self.getStream)
+        # Create the buttons
+        self.buttonGetStream = toga.Button("Get all LSL streams", on_press=self.getStreams)
+        self.buttonGraph = toga.Button("Start visualisation", on_press=self.startGraph)
+        self.buttonStopGraph = toga.Button("Stop generating graph", on_press=self.stopGraph)
+        self.buttonRecord = toga.Button("Start recording LSL", on_press=self.startRecord)
+        self.buttonStopRecord = toga.Button("Stop record", on_press=self.stopRecord)
         self.buttonPreference = toga.Button("Preference", on_press=self.preference)
 
-        # Create the list of temporary files
-        self.listTempFile = {}
-
-        # Create the list of images
-        self.listImgGraph = []
-
-        # Create the list of box for the graph images
-        self.listBoxGraph = []
-
-        # Create a scroller for graph
-        self.scrolling = toga.ScrollContainer(style=Pack(direction=COLUMN))
-
-        # Add the button to the box corresponding
-        self.boxButtonGetStream.add(self.buttonGetStream)
+        # Create the widgets of the preference
+        self.textInput = toga.TextInput(placeholder="Enter the name of the stream")
+        self.buttonConfirm = toga.Button("Confirm", on_press=self.chooseStream)
+        self.buttonBack = toga.Button("Back", on_press=self.backPreference)
 
         # Add the boxes to the main box
-        self.bigBoxButtonOne.add(self.boxButtonGetStream)
-        self.bigBoxButtonOne.add(self.boxButtonPreference)
-        self.bigBoxButtonTwo.add(self.boxButtonGraph)
-        self.bigBoxButtonTwo.add(self.boxButtonRecord)
-
-        self.mainBox.add(self.bigBoxButtonOne)
-        self.mainBox.add(self.bigBoxButtonTwo)
-
-        self.scrolling.content = self.mainBox
+        self.boxButtonGetStream.add(self.buttonGetStream)
+        self.bigBoxButtonOne.add(self.boxButtonGetStream, self.boxButtonPreference)
+        self.bigBoxButtonTwo.add(self.boxButtonGraph, self.boxButtonRecord)
+        self.mainBox.add(self.bigBoxButtonOne, self.bigBoxButtonTwo, self.boxGraph)
 
         # Create the main window
         self.main_window = toga.MainWindow(title=self.formal_name)
-        self.main_window.content = self.scrolling
+        self.main_window.content = toga.ScrollContainer(content=self.mainBox)
         self.main_window.show()
 
-    def startRecord(self, widget):
+    @staticmethod
+    def setContent(box, *widgets):
         """
-        Add task in background with add and remove button
+        Replace the content of a box
         """
-        self.buttonStopRecord = toga.Button('Stop record', on_press=self.stopRecord)
-        self.boxButtonRecord.add(self.buttonStopRecord)
-        self.add_background_task(self.recordData)
+        box.clear()
+        box.add(*widgets)
 
-    def stopRecord(self, widget):
-        """
-        Stop the record with remove and add button
-        """
-        AppLSLVisu.isRecord = False
-        self.boxButtonRecord.remove(self.buttonStopRecord)
-        self.boxButtonRecord.add(self.buttonRecordData)
-        self.boxButtonRecord.refresh()
-
-    def stopGenerateGraph(self, widget):
-        """
-        Stop generate graph and remove/add button
-        """
-        AppLSLVisu.isGenerateGraph = False
-        self.boxButtonGraph.remove(self.boutonStopChart)
-        self.boxButtonGraph.add(self.buttonGraph)
-        self.boxButtonGraph.refresh()
-
-    async def recordData(self, widget):
-        """
-        Record data with streams LSL
-        """
-        await asyncio.sleep(0.001)
-        try:
-            self.boxButtonRecord.remove(self.buttonRecordData)
-        except:
-            pass
-        for i in range(len(AppLSLVisu.tabStreams)):
-            inlet = stream_inlet(AppLSLVisu.tabStreams[i])
-            samples, timestamp = inlet.pull_sample()
-            AppLSLVisu.tabTimestamp[i].append(timestamp)
-            AppLSLVisu.tabVal[i].append(samples[0])
-        AppLSLVisu.nbValPlot += 1
-        if AppLSLVisu.isRecord:
-            self.add_background_task(self.recordData)
-        else:
-            try:
-                self.boxButtonRecord.remove(self.buttonStopRecord)
-            except:
-                pass
-                pass
-            self.boxButtonRecord.add(self.buttonRecordData)
-            AppLSLVisu.isRecord = True
-
-    def getStream(self, widget):
+    async def getStreams(self, widget):
         """
         Get all streams and add all button for start record, generate graph etc.
         """
-        AppLSLVisu.tabStreams = resolve_streams()
-        AppLSLVisu.tabVal = [[0]] * len(AppLSLVisu.tabStreams)
-        AppLSLVisu.tabTimestamp = [[0]] * len(AppLSLVisu.tabStreams)
-        self.listImgGraph = [0] * len(AppLSLVisu.tabStreams)
-        self.boxButtonGraph.add(self.buttonGraph)
-        self.boxButtonRecord.add(self.buttonRecordData)
-        self.boxButtonPreference.add(self.buttonPreference)
-        self.listTempFile = {i: "" for i in range(len(AppLSLVisu.tabStreams))}
-        for i in range(len(AppLSLVisu.tabStreams)):
-            box = toga.Box(style=Pack(direction=COLUMN), id=f"box{i}")
-            self.listBoxGraph.append(box)
-            self.mainBox.add(box)
+        self.buttonGetStream.enabled = False
+        try:
+            # The search blocks for one second, so it is done outside the interface thread
+            listStream = await asyncio.to_thread(resolve_streams)
+        finally:
+            self.buttonGetStream.enabled = True
 
-        listNameOfStream = [stream.name() for stream in AppLSLVisu.tabStreams]
-        if listNameOfStream == []:
-            self.main_window.info_dialog("Information", "No streams found")
+        self.stopRecord()
+        self.stopGraph()
+        self.tabStreams = [StreamRecorder(stream) for stream in listStream]
+        self.streamChoose = None
+        self.createViews()
+        self.setContent(self.boxButtonPreference, self.buttonPreference)
+
+        if self.tabStreams:
+            message = f"List of stream found :\n{self.listNames()}"
         else:
-            listPrint = ""
-            for name in listNameOfStream:
-                listPrint += "- " + name + "\n"
-            self.main_window.info_dialog("Information",
-                                         f"List of stream found :\n{listPrint}")
+            message = "No streams found"
+        await self.main_window.dialog(toga.InfoDialog("Information", message))
+
+    def listNames(self) -> str:
+        """
+        :return : the names of the streams found, one by line
+        """
+        return "".join(f"- {stream.name}\n" for stream in self.tabStreams)
+
+    def createViews(self):
+        """
+        Create an empty image for each stream to display
+        """
+        streams = self.tabStreams if self.streamChoose is None else [self.streamChoose]
+        self.listImgGraph = [
+            (stream, toga.ImageView(style=Pack(width=300, height=300))) for stream in streams
+        ]
+        self.setContent(self.boxGraph, *(view for _, view in self.listImgGraph))
+
+    def startGraph(self, widget):
+        """
+        Start generating the graphs
+        """
+        self.setContent(self.boxButtonGraph, self.buttonStopGraph)
+        self.taskGraph = asyncio.create_task(self.regenGraph())
+
+    def stopGraph(self, widget=None):
+        """
+        Stop generating the graphs, the last ones stay displayed
+        """
+        if self.taskGraph is not None:
+            self.taskGraph.cancel()
+            self.taskGraph = None
+        self.setContent(self.boxButtonGraph, self.buttonGraph)
+
+    async def regenGraph(self):
+        """
+        Regenerate the graphs every GRAPH_PERIOD seconds
+        """
+        while True:
+            for stream, view in self.listImgGraph:
+                view.image = toga.Image(createGraph(stream.name, stream.tabTimestamp, stream.tabVal))
+            await asyncio.sleep(GRAPH_PERIOD)
+
+    def startRecord(self, widget):
+        """
+        Start recording the data of the streams
+        """
+        self.setContent(self.boxButtonRecord, self.buttonStopRecord)
+        self.taskRecord = asyncio.create_task(self.recordData())
+
+    def stopRecord(self, widget=None):
+        """
+        Stop recording the data of the streams
+        """
+        if self.taskRecord is not None:
+            self.taskRecord.cancel()
+            self.taskRecord = None
+        self.setContent(self.boxButtonRecord, self.buttonRecord)
+
+    async def recordData(self):
+        """
+        Record the data of all the streams at the same time
+        """
+        await asyncio.gather(*(self.recordStream(stream) for stream in self.tabStreams))
+
+    async def recordStream(self, stream):
+        """
+        Read the data of one stream every RECORD_PERIOD seconds
+        """
+        try:
+            await asyncio.to_thread(stream.connect)
+            while True:
+                stream.pull()
+                await asyncio.sleep(RECORD_PERIOD)
+        except (TimeoutError, LostError):
+            await self.main_window.dialog(
+                toga.InfoDialog("Error", f"The stream {stream.name} is no longer available"))
+        finally:
+            stream.close()
 
     def preference(self, widget):
         """
         For setting just one stream who is generated
         """
-        self.boxButtonPreference.remove(self.buttonPreference)
-        self.textInput = toga.TextInput(id="textInput", placeholder="Enter the name of the stream")
-        self.button = toga.Button("Confirm", on_press=self.chooseStream)
-        self.back = toga.Button("Back", on_press=self.backPreference)
-        self.boxButtonPreference.add(self.textInput)
-        self.boxButtonPreference.add(self.button)
-        self.boxButtonPreference.add(self.back)
+        self.setContent(self.boxButtonPreference, self.textInput, self.buttonConfirm, self.buttonBack)
 
-    def chooseStream(self, widget):
+    async def chooseStream(self, widget):
         """
         Method who makes all change when a stream is chosen
         """
-        listNameOfStream = [stream.name() for stream in AppLSLVisu.tabStreams]
-        if listNameOfStream == []:
-            self.main_window.info_dialog("Error", "No streams detected, please retry \"Get all Streams\"")
+        if not self.tabStreams:
+            dialog = toga.InfoDialog("Error", "No streams detected, please retry \"Get all LSL streams\"")
         else:
-            listPrint = ""
-            for name in listNameOfStream:
-                listPrint += "- " + name + "\n"
-            if self.textInput.value in listNameOfStream:
-                self.main_window.info_dialog("Success", "The stream has been found")
-                self.boxButtonPreference.remove(self.textInput)
-                self.boxButtonPreference.remove(widget)
-                self.boxButtonPreference.remove(self.back)
-                self.boxButtonPreference.add(self.buttonPreference)
-                AppLSLVisu.streamChoose = True
-                self.nameStream = self.textInput.value
-                self.listBoxGraph = []
-                self.boxGraph = toga.Box()
-                self.mainBox.add(self.boxGraph)
+            try:
+                place = getStream(self.tabStreams, self.textInput.value)
+            except ValueError:
+                dialog = toga.InfoDialog(
+                    "Error",
+                    f"The stream has not been found, please try again\nList stream :\n{self.listNames()}")
             else:
-                self.main_window.info_dialog("Error",
-                                             f"The stream has not been found, please try again\nList stream :\n{listPrint}")
+                self.streamChoose = self.tabStreams[place]
+                self.createViews()
+                self.backPreference(widget)
+                dialog = toga.InfoDialog("Success", "The stream has been found")
+        await self.main_window.dialog(dialog)
 
     def backPreference(self, widget):
-        self.boxButtonPreference.remove(self.textInput)
-        self.boxButtonPreference.remove(self.button)
-        self.boxButtonPreference.remove(self.back)
-        self.boxButtonPreference.add(self.buttonPreference)
-
-
-def getStream(listStream: list, nameStream: str):
-    """
-    :param listStream: list of LSL Streams
-    :param nameStream: String of name in list
-    :return : The place of the stream with the name in parameters
-    """
-    listName = [stream.name() for stream in listStream]
-    return listName.index(nameStream)
+        """
+        Close the preference
+        """
+        self.setContent(self.boxButtonPreference, self.buttonPreference)
 
 
 def main():
